@@ -68,7 +68,7 @@ try {
   await page.locator('.panel').waitFor({ state: 'detached' })
   await page.locator('.mascot').click()
   await page.locator('.state-recording').waitFor()
-  await page.waitForTimeout(550)
+  await page.waitForTimeout(800)
   await page.locator('.mascot').click()
   await page.getByText('你好。再见。', {exact:true}).waitFor()
   await page.locator('.state-talking').waitFor()

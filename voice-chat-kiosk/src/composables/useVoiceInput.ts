@@ -75,7 +75,7 @@ export function useVoiceInput(settings: () => SpeechConfig, callbacks: Callbacks
         else abort()
       }, 60000)
     }
-    limit()
+    if (!monitor) limit()
     try {
       if (cfg.asrProvider === 'browser') {
         const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition

@@ -319,7 +319,10 @@ def resolve_target(req):
     if parts.scheme != "https" and not (local and parts.scheme == "http"):
         raise HTTPException(400, "非本机模型必须使用 HTTPS")
     # 优先级：本次请求携带的密钥 > 服务端保存的共享密钥 > 部署环境变量 KIOSK_LLM_KEY
-    key = req.apiKey.strip() or stored
+    raw_key = req.apiKey.strip()
+    if any(ch in raw_key for ch in "\r\n"):
+        raise HTTPException(400, "API Key 格式不正确")
+    key = raw_key or stored
     if not key and url == KEY_TARGET:
         key = os.getenv("KIOSK_LLM_KEY", "").strip()
     if not key and not local:

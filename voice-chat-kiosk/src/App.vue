@@ -17,6 +17,7 @@ const config = ref<AppConfig>(loadConfig())
 const serverKeys = ref<ServerKeyMap>({})
 const serverPrompt = ref<ServerPrompt | null>(null)
 const settingsOpen = ref(false)
+const savingSettings = ref(false)
 const statusText = ref('正在检查语音服务…')
 const talking = ref(false)
 const thinkingSeconds = ref(0)
@@ -50,6 +51,10 @@ function clearPress() {
   holdMode.value = false
   holdCancelled.value = false
 }
+
+watch(phase, (next) => {
+  if (next !== 'opening' && next !== 'recording') clearPress()
+})
 
 const mascotState = computed<'idle' | 'recording' | 'thinking' | 'talking'>(() => {
   if (talking.value) return 'talking'
@@ -169,7 +174,12 @@ function onMascotPointerDown(event: PointerEvent) {
   suppressClick = true
   clearPress()
   const started = onMascotAction()
-  if (!started) return
+  if (!started) {
+    window.setTimeout(() => {
+      suppressClick = false
+    }, 0)
+    return
+  }
   pressId = event.pointerId
   pressStartY = event.clientY
   try {
@@ -187,10 +197,14 @@ function onMascotPointerDown(event: PointerEvent) {
 
 function onMascotPointerMove(event: PointerEvent) {
   if (pressId !== event.pointerId || !holdMode.value) return
+  if (!recording.value && phase.value !== 'opening') return
   holdCancelled.value = pressStartY - event.clientY > 70
 }
 
 function onMascotPointerEnd(event: PointerEvent) {
+  window.setTimeout(() => {
+    suppressClick = false
+  }, 0)
   if (pressId !== event.pointerId) return
   const wasHold = holdMode.value
   const cancelled = holdCancelled.value || event.type === 'pointercancel'
@@ -275,7 +289,7 @@ async function unlock() {
     if (id !== turn || !adminDialog.value?.open) return
     if (!check.ok) throw new Error()
     adminDialog.value.close()
-    await refreshServerKeys()
+    await Promise.all([refreshServerKeys(), refreshServerPrompt()])
     if (id !== turn) return
     settingsOpen.value = true
   } catch {
@@ -302,8 +316,8 @@ async function openSettings() {
       } else if (!policy.ok) throw new Error('无法读取展板配置')
     }
     if (turn === id) {
-      await refreshServerKeys()
-      settingsOpen.value = true
+      await Promise.all([refreshServerKeys(), refreshServerPrompt()])
+      if (turn === id) settingsOpen.value = true
     }
   } catch (error) {
     statusText.value = '无法打开设置：' + (error as Error).message
@@ -322,44 +336,51 @@ function closeSettings(): void {
 }
 
 async function applySettings(next: AppConfig): Promise<void> {
-  let applied = next
-  let keyError = ''
-  let promptError = ''
-  const apiKey = next.llm.apiKey.trim()
-  if (apiKey) {
-    try {
-      // 保存到服务端，所有接入本服务的展板共享；页面不再保留明文
-      serverKeys.value = await saveServerKey(next.llm.baseUrl, apiKey)
-      applied = { ...applied, llm: { ...applied.llm, apiKey: '' } }
-    } catch (error) {
-      // 服务端不可用时退化为仅当前页面内存生效
-      keyError = (error as Error).message
-    }
-  }
-  if (JSON.stringify(applied.prompt) !== JSON.stringify(config.value.prompt)) {
-    try {
-      const saved = await saveServerPrompt(applied.prompt)
-      serverPrompt.value = saved
-      applied = {
-        ...applied,
-        prompt: { presetId: saved.presetId, text: saved.text, quickPrompts: [...saved.quickPrompts] },
+  if (savingSettings.value) return
+  savingSettings.value = true
+  try {
+    let applied = next
+    let keyError = ''
+    let promptError = ''
+    const apiKey = next.llm.apiKey.trim()
+    if (apiKey) {
+      try {
+        // 保存到服务端，所有接入本服务的展板共享；页面不再保留明文
+        serverKeys.value = await saveServerKey(next.llm.baseUrl, apiKey)
+        applied = { ...applied, llm: { ...applied.llm, apiKey: '' } }
+      } catch (error) {
+        // 服务端不可用时退化为仅当前页面内存生效
+        keyError = (error as Error).message
       }
-    } catch (error) {
-      // 未登录管理员会话或服务不可用时，仅保存到本机
-      promptError = (error as Error).message
     }
+    if (JSON.stringify(applied.prompt) !== JSON.stringify(config.value.prompt)) {
+      try {
+        const saved = await saveServerPrompt(applied.prompt)
+        serverPrompt.value = saved
+        const presetId = PROMPT_PRESETS.some((preset) => preset.id === saved.presetId) ? saved.presetId : 'custom'
+        applied = {
+          ...applied,
+          prompt: { presetId, text: saved.text, quickPrompts: [...saved.quickPrompts] },
+        }
+      } catch (error) {
+        // 未登录管理员会话或服务不可用时，仅保存到本机
+        promptError = (error as Error).message
+      }
+    }
+    config.value = applied
+    saveConfig(applied)
+    settingsOpen.value = false
+    stopSpeaking()
+    talking.value = false
+    await refreshStatus()
+    const notes = [
+      keyError && `密钥未能存到服务端：${keyError}`,
+      promptError && `提示词未能同步到服务端：${promptError}`,
+    ].filter(Boolean)
+    if (notes.length) statusText.value = `已保存设置，但${notes.join('；')}`
+  } finally {
+    savingSettings.value = false
   }
-  config.value = applied
-  saveConfig(applied)
-  settingsOpen.value = false
-  stopSpeaking()
-  talking.value = false
-  await refreshStatus()
-  const notes = [
-    keyError && `密钥未能存到服务端：${keyError}`,
-    promptError && `提示词未能同步到服务端：${promptError}`,
-  ].filter(Boolean)
-  if (notes.length) statusText.value = `已保存设置，但${notes.join('；')}`
 }
 
 async function refreshStatus(): Promise<void> {
@@ -447,6 +468,7 @@ onBeforeUnmount(() => {
     </dialog>
     <SettingsPanel
       :open="settingsOpen"
+      :saving="savingSettings"
       :config="config"
       :server-keys="serverKeys"
       :server-prompt="serverPrompt"

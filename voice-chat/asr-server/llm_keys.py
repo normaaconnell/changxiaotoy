@@ -37,6 +37,9 @@ def normalize_endpoint(base_url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("API 地址需为 http(s) 链接")
+    local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+    if parts.scheme != "https" and not (local and parts.scheme == "http"):
+        raise ValueError("非本机模型必须使用 HTTPS")
     return url
 
 
@@ -77,7 +80,14 @@ def _write(keys: dict) -> None:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
-        os.replace(tmp, path)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
         if os.name != "nt":
             os.chmod(path, 0o600)
     except BaseException:

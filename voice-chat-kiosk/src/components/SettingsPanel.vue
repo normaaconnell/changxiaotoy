@@ -9,6 +9,7 @@ import { speak, stopSpeaking } from '../services/tts'
 
 const props = defineProps<{
   open: boolean
+  saving?: boolean
   config: AppConfig
   serverKeys: ServerKeyMap
   serverPrompt: ServerPrompt | null
@@ -110,6 +111,7 @@ async function removeServerKey(): Promise<void> {
 
 function onLlmPresetChange(): void {
   draft.value.llm.apiKey = ''
+  keyNote.value = ''
   const preset = llmPreset.value
   if (preset && preset.id !== 'custom') {
     draft.value.llm.baseUrl = preset.baseUrl
@@ -203,7 +205,7 @@ function save(): void {
 
               <label class="field">
                 <span class="label">API 地址（Base URL）</span>
-                <input v-model="draft.llm.baseUrl" @input="draft.llm.apiKey = ''"  spellcheck="false" placeholder="https://api.example.com/v1" />
+                <input v-model="draft.llm.baseUrl" @input="draft.llm.apiKey = ''; keyNote = ''" spellcheck="false" placeholder="https://api.example.com/v1" />
               </label>
 
               <label class="field">
@@ -232,7 +234,7 @@ function save(): void {
                 >
                   {{ deletingKey ? '删除中…' : '删除服务端密钥' }}
                 </button>
-                <span v-if="keyNote" class="test-result">{{ keyNote }}</span>
+                <span v-if="keyNote" class="test-result" :class="{ ok: keyNote.startsWith('已删除'), fail: keyNote.startsWith('删除失败') }">{{ keyNote }}</span>
               </div>
               <p v-if="serverKey && !draft.llm.apiKey.trim() && !draft.llm.useProxy" class="hint warn">
                 服务端共享密钥需要通过本地服务转发，请开启下方“通过本地服务转发”。
@@ -391,7 +393,7 @@ function save(): void {
                 >
                   {{ deletingPrompt ? '删除中…' : '删除服务端提示词' }}
                 </button>
-                <span v-if="promptNote" class="test-result">{{ promptNote }}</span>
+                <span v-if="promptNote" class="test-result" :class="{ ok: promptNote.startsWith('已删除'), fail: promptNote.startsWith('删除失败') }">{{ promptNote }}</span>
               </div>
 
               <label class="field">
@@ -428,8 +430,8 @@ function save(): void {
           <footer class="panel-foot">
             <button class="ghost" @click="resetAll">恢复默认</button>
             <span class="spacer"></span>
-            <button class="ghost" @click="close">取消</button>
-            <button class="primary" @click="save">保存</button>
+            <button class="ghost" :disabled="saving" @click="close">取消</button>
+            <button class="primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
           </footer>
         </section>
       </div>

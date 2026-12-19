@@ -69,7 +69,14 @@ def _write(prompt: dict, updated_at: int) -> None:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
-        os.replace(tmp, path)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
         if os.name != "nt":
             os.chmod(path, 0o600)
     except BaseException:

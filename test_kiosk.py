@@ -72,6 +72,9 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
             payload["baseUrl"] += "/other"
             async with client.post(self.speech + "/llm/chat", json=payload) as res:
                 self.assertEqual(res.status, 403)
+            async with client.post(self.speech + "/llm/chat",
+                                   json={"baseUrl": self.base, "apiKey": "bad\r\nkey", "model": "test", "messages": []}) as res:
+                self.assertEqual(res.status, 400)
             async with client.post(self.speech + "/tts", json={"engine":"local","text":"你好，小风车。"}) as res:
                 self.assertEqual(res.status, 200)
                 audio = await res.read()
@@ -114,6 +117,10 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(res.status, 204)
                 self.assertIn("kiosk_admin=", res.headers.get("Set-Cookie", ""))
                 self.assertIn("HttpOnly", res.headers.get("Set-Cookie", ""))
+            # 非本机 HTTP 地址保存密钥被拒绝（与代理要求 HTTPS 一致）
+            async with client.post(self.ui + "/api/llm-keys",
+                                   json={"baseUrl": "http://example.invalid/v1", "apiKey": "saved-key"}) as res:
+                self.assertEqual(res.status, 400)
             async with client.post(self.ui + "/api/llm-keys", json={"baseUrl": self.base, "apiKey": "saved-key"}) as res:
                 self.assertEqual(res.status, 200)
                 raw = await res.text()
