@@ -33,7 +33,8 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
         env = dict(os.environ, KIOSK_LLM_BASE=self.base, KIOSK_LLM_KEY="mock-key",
                    KIOSK_ADMIN_PASSWORD="test", ASR_PORT="18730", KIOSK_PORT="18740",
                    KIOSK_EXTRA_BASES="", KIOSK_DIST=str(ROOT / "voice-chat-kiosk/dist"),
-                   KIOSK_KEY_FILE=str(Path(tmp.name) / "llm-keys.json"))
+                   KIOSK_KEY_FILE=str(Path(tmp.name) / "llm-keys.json"),
+                   KIOSK_PROMPT_FILE=str(Path(tmp.name) / "prompt.json"))
         for script, url in [("voice-chat-kiosk/serve.py", self.ui + "/"),
                             ("voice-chat/asr-server/server.py", self.speech + "/health")]:
             proc = subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(ROOT / script)], env=env)
@@ -142,6 +143,48 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
             async with client.post(self.speech + "/llm/chat", json=payload) as res:
                 self.assertEqual(res.status, 200)
                 self.assertEqual(self.auth, "Bearer mock-key")
+
+    async def test_shared_server_prompt(self):
+        jar = aiohttp.CookieJar(unsafe=True)
+        prompt = {"presetId": "campus", "text": "服务端共享提示词", "quickPrompts": ["问题一", "问题二"]}
+        async with aiohttp.ClientSession(headers={"Origin": self.ui}, cookie_jar=jar) as client:
+            async with client.get(self.ui + "/api/prompt") as res:
+                self.assertEqual(res.status, 200)
+                self.assertIsNone((await res.json())["prompt"])
+            # 未解锁、跨站来源均不能写入
+            async with client.post(self.ui + "/api/prompt", json=prompt) as res:
+                self.assertEqual(res.status, 403)
+            async with client.post(self.ui + "/api/prompt", headers={"Origin": "https://evil.invalid"},
+                                   json=prompt) as res:
+                self.assertEqual(res.status, 403)
+            async with client.post(self.ui + "/admin/check", json={"password": "test"}) as res:
+                self.assertEqual(res.status, 204)
+            # 非法内容被拒绝
+            async with client.post(self.ui + "/api/prompt", json=dict(prompt, text="长" * 20001)) as res:
+                self.assertEqual(res.status, 400)
+            async with client.post(self.ui + "/api/prompt", json=dict(prompt, quickPrompts="oops")) as res:
+                self.assertEqual(res.status, 400)
+            async with client.post(self.ui + "/api/prompt", json=prompt) as res:
+                self.assertEqual(res.status, 200)
+                saved = (await res.json())["prompt"]
+                self.assertEqual(saved["presetId"], "campus")
+                self.assertEqual(saved["text"], "服务端共享提示词")
+                self.assertEqual(saved["quickPrompts"], ["问题一", "问题二"])
+                self.assertGreater(saved["updatedAt"], 0)
+            # 其他无会话客户端可直接读取共享提示词
+            async with aiohttp.ClientSession() as other:
+                async with other.get(self.ui + "/api/prompt") as res:
+                    shared = (await res.json())["prompt"]
+                    self.assertEqual(shared["text"], "服务端共享提示词")
+                    self.assertEqual(shared["quickPrompts"], ["问题一", "问题二"])
+                async with other.post(self.ui + "/api/prompt/delete", json={}) as res:
+                    self.assertEqual(res.status, 403)
+            # 删除后各端回退为本地提示词
+            async with client.post(self.ui + "/api/prompt/delete", json={}) as res:
+                self.assertEqual(res.status, 200)
+                self.assertTrue((await res.json())["removed"])
+            async with client.get(self.ui + "/api/prompt") as res:
+                self.assertIsNone((await res.json())["prompt"])
 
 
 if __name__ == "__main__":

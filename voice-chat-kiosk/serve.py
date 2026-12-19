@@ -11,6 +11,9 @@
   GET  /api/llm-keys         已保存的服务端共享密钥（仅脱敏尾号，不含明文）
   POST /api/llm-keys         保存密钥 {"baseUrl","apiKey"}（需管理员会话）
   POST /api/llm-keys/delete  删除密钥 {"baseUrl"}（需管理员会话）
+  GET  /api/prompt           服务端共享的系统提示词（未保存时为 null）
+  POST /api/prompt           保存提示词 {"presetId","text","quickPrompts"}（需管理员会话）
+  POST /api/prompt/delete    删除共享提示词（需管理员会话）
 """
 import functools
 import hmac
@@ -29,9 +32,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DIST_DIR = os.environ.get("KIOSK_DIST", os.path.join(BASE_DIR, "dist"))
 PORT = int(os.environ.get("KIOSK_PORT", "8740"))
 
-# 与语音服务共用同一份密钥存储实现
+# 与语音服务共用同一份存储实现
 sys.path.insert(0, os.path.join(BASE_DIR, "..", "voice-chat", "asr-server"))
 import llm_keys  # noqa: E402
+import prompt_store  # noqa: E402
 
 
 PASSWORD = os.getenv("KIOSK_ADMIN_PASSWORD", "").encode()
@@ -124,6 +128,33 @@ class KioskHandler(http.server.SimpleHTTPRequestHandler):
             return self._send_json(500, {"detail": "密钥文件写入失败"})
         self._send_json(200, {"ok": True, "removed": removed, "keys": llm_keys.public_keys(True)})
 
+    def _api_save_prompt(self) -> None:
+        if not self._origin_ok():
+            return self.send_error(403)
+        if not self._is_admin():
+            return self._send_json(403, {"detail": "请先输入管理员口令"})
+        body = self._read_json(96 * 1024)
+        if body is None:
+            return self._send_json(400, {"detail": "请求格式不正确或提示词过长"})
+        try:
+            saved = prompt_store.save(body)
+        except ValueError as e:
+            return self._send_json(400, {"detail": str(e)})
+        except OSError:
+            return self._send_json(500, {"detail": "提示词文件写入失败"})
+        self._send_json(200, {"ok": True, "prompt": saved})
+
+    def _api_delete_prompt(self) -> None:
+        if not self._origin_ok():
+            return self.send_error(403)
+        if not self._is_admin():
+            return self._send_json(403, {"detail": "请先输入管理员口令"})
+        try:
+            removed = prompt_store.delete()
+        except OSError:
+            return self._send_json(500, {"detail": "提示词文件删除失败"})
+        self._send_json(200, {"ok": True, "removed": removed})
+
     def _admin_check(self) -> None:
         global next_attempt
         if not PASSWORD:
@@ -172,6 +203,10 @@ class KioskHandler(http.server.SimpleHTTPRequestHandler):
             return self._api_save_key()
         if path == "/api/llm-keys/delete":
             return self._api_delete_key()
+        if path == "/api/prompt":
+            return self._api_save_prompt()
+        if path == "/api/prompt/delete":
+            return self._api_delete_prompt()
         return self.send_error(404)
 
     def do_GET(self):
@@ -182,6 +217,9 @@ class KioskHandler(http.server.SimpleHTTPRequestHandler):
         if req_path == "/api/llm-keys":
             admin = self._is_admin()
             self._send_json(200, {"keys": llm_keys.public_keys(include_hint=admin), "admin": admin})
+            return
+        if req_path == "/api/prompt":
+            self._send_json(200, {"prompt": prompt_store.load()})
             return
         # 无扩展名的路径回退到 index.html（SPA 路由预留）
         path = self.translate_path(req_path)

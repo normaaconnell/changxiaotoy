@@ -18,6 +18,8 @@
 
 服务端密钥的写入、删除需要管理员会话：设置 `KIOSK_ADMIN_PASSWORD` 时先在设置入口输入口令（成功后下发 HttpOnly 会话 Cookie，有效期 8 小时）；未设置口令的展板视为开放管理。密钥文件位置可用 `KIOSK_KEY_FILE` 覆盖，`data/` 已加入 `.gitignore`，不要提交到仓库。部署环境变量 `KIOSK_LLM_KEY` 仍可用作兜底，优先级为：本次请求携带的密钥 > 服务端保存的共享密钥 > `KIOSK_LLM_KEY`。为白名单以外的自定义地址保存过密钥后，该地址也会被视为已授权。
 
+系统提示词与快捷提问同理：在「设置 → 提示词」修改后保存，会写入 `data/prompt.json`（可用 `KIOSK_PROMPT_FILE` 覆盖），所有接入该展板的浏览器在加载时自动改用服务端提示词，无需逐台填写；服务端提示词只作用于页面内存，不覆盖各端本地保存的设置。删除服务端提示词后，各展板恢复使用各自本地保存的提示词。写入与删除同样需要管理员会话。
+
 固定展板推荐启动前由部署环境注入下列环境变量。不要把密钥写入源码、命令历史或快捷方式。启动快捷方式只继承登录环境，临时 PowerShell 变量仅对当前进程及其子进程有效。
 
 | 环境变量 | 用途 |
@@ -27,6 +29,7 @@
 | KIOSK_EXTRA_BASES | 额外允许转发的完整 Base URL，逗号分隔。非本机地址需 HTTPS，拒绝重定向 |
 | KIOSK_ADMIN_PASSWORD | 设置入口口令。留空关闭，仅由 serve.py 提供，Vite 开发和预览环境没有保护 |
 | KIOSK_KEY_FILE | 服务端共享密钥文件路径，默认 `data/llm-keys.json` |
+| KIOSK_PROMPT_FILE | 服务端共享提示词文件路径，默认 `data/prompt.json` |
 | ASR_PORT / KIOSK_PORT | 默认 8730 / 8740。修改语音端口后同步修改设置中的语音服务地址 |
 | ASR_MODEL_DIR | 覆盖 SenseVoice 模型目录 |
 

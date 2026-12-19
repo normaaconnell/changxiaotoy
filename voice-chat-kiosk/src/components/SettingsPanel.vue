@@ -4,18 +4,21 @@ import type { AppConfig } from '../types'
 import { defaultConfig, EDGE_VOICES, LLM_PRESETS, PROMPT_PRESETS } from '../config/providers'
 import { checkSpeechService } from '../services/asr'
 import { deleteServerKey, normalizeEndpoint, type ServerKeyInfo, type ServerKeyMap } from '../services/keys'
+import { deleteServerPrompt, type ServerPrompt } from '../services/prompt'
 import { speak, stopSpeaking } from '../services/tts'
 
 const props = defineProps<{
   open: boolean
   config: AppConfig
   serverKeys: ServerKeyMap
+  serverPrompt: ServerPrompt | null
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save', config: AppConfig): void
   (e: 'serverKeys', keys: ServerKeyMap): void
+  (e: 'serverPrompt', prompt: ServerPrompt | null): void
 }>()
 
 type TabId = 'llm' | 'asr' | 'tts' | 'prompt'
@@ -34,6 +37,8 @@ const serviceStatus = ref<'idle' | 'testing' | 'ok' | 'fail'>('idle')
 const ttsNote = ref('')
 const keyNote = ref('')
 const deletingKey = ref(false)
+const promptNote = ref('')
+const deletingPrompt = ref(false)
 
 // Vue 的响应式对象是 Proxy，structuredClone 无法克隆，改用 JSON 深拷贝
 function cloneConfig(value: AppConfig): AppConfig {
@@ -50,6 +55,7 @@ watch(
     serviceStatus.value = 'idle'
     ttsNote.value = ''
     keyNote.value = ''
+    promptNote.value = ''
   },
 )
 
@@ -70,6 +76,22 @@ const serverKey = computed<ServerKeyInfo | undefined>(() => {
   const url = normalizeEndpoint(draft.value.llm.baseUrl)
   return url ? props.serverKeys[url] : undefined
 })
+
+async function removeServerPrompt(): Promise<void> {
+  if (deletingPrompt.value) return
+  if (!confirm('删除服务端提示词？删除后各展板停止共用，改用各自的本地提示词。')) return
+  deletingPrompt.value = true
+  promptNote.value = ''
+  try {
+    await deleteServerPrompt()
+    emit('serverPrompt', null)
+    promptNote.value = '已删除服务端提示词'
+  } catch (error) {
+    promptNote.value = '删除失败：' + (error as Error).message
+  } finally {
+    deletingPrompt.value = false
+  }
+}
 
 async function removeServerKey(): Promise<void> {
   if (!draft.value.llm.baseUrl.trim() || deletingKey.value) return
@@ -356,6 +378,22 @@ function save(): void {
 
             <!-- 提示词 -->
             <template v-else>
+              <div v-if="serverPrompt || promptNote" class="sync-row">
+                <span v-if="serverPrompt" class="server-sync">
+                  ✓ 提示词已同步到服务端，所有展板共用；修改后点击保存即可更新。
+                </span>
+                <button
+                  v-if="serverPrompt"
+                  class="small-btn"
+                  type="button"
+                  :disabled="deletingPrompt"
+                  @click="removeServerPrompt"
+                >
+                  {{ deletingPrompt ? '删除中…' : '删除服务端提示词' }}
+                </button>
+                <span v-if="promptNote" class="test-result">{{ promptNote }}</span>
+              </div>
+
               <label class="field">
                 <span class="label">内置提示词</span>
                 <select v-model="draft.prompt.presetId" @change="onPromptPresetChange">
@@ -511,6 +549,20 @@ function save(): void {
 }
 .hint.warn {
   color: #b45309;
+}
+.sync-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+}
+.server-sync {
+  flex: 1;
+  min-width: 12rem;
+  font-size: 0.9rem;
+  color: #1f8a55;
+  font-weight: 600;
 }
 .field input,
 .field select,

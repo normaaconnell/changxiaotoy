@@ -3,16 +3,19 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChatStream from './components/ChatStream.vue'
 import Mascot from './components/Mascot.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import { PROMPT_PRESETS } from './config/providers'
 import { useConversation } from './composables/useConversation'
 import { useVoiceInput } from './composables/useVoiceInput'
 import { checkSpeechService } from './services/asr'
 import { fetchServerKeys, saveServerKey, type ServerKeyMap } from './services/keys'
+import { fetchServerPrompt, saveServerPrompt, type ServerPrompt } from './services/prompt'
 import { loadConfig, saveConfig } from './services/storage'
 import { speechQueue, stopSpeaking } from './services/tts'
 import type { AppConfig } from './types'
 
 const config = ref<AppConfig>(loadConfig())
 const serverKeys = ref<ServerKeyMap>({})
+const serverPrompt = ref<ServerPrompt | null>(null)
 const settingsOpen = ref(false)
 const statusText = ref('正在检查语音服务…')
 const talking = ref(false)
@@ -246,6 +249,22 @@ async function refreshServerKeys(): Promise<void> {
   }
 }
 
+/** 服务端保存过共享提示词时以其为准（只作用于当前页面内存，不改写本地设置） */
+async function refreshServerPrompt(): Promise<void> {
+  try {
+    serverPrompt.value = await fetchServerPrompt()
+  } catch {
+    return
+  }
+  const shared = serverPrompt.value
+  if (!shared) return
+  const presetId = PROMPT_PRESETS.some((preset) => preset.id === shared.presetId) ? shared.presetId : 'custom'
+  config.value = {
+    ...config.value,
+    prompt: { presetId, text: shared.text, quickPrompts: [...shared.quickPrompts] },
+  }
+}
+
 async function unlock() {
   const id = turn
   try {
@@ -305,15 +324,29 @@ function closeSettings(): void {
 async function applySettings(next: AppConfig): Promise<void> {
   let applied = next
   let keyError = ''
+  let promptError = ''
   const apiKey = next.llm.apiKey.trim()
   if (apiKey) {
     try {
       // 保存到服务端，所有接入本服务的展板共享；页面不再保留明文
       serverKeys.value = await saveServerKey(next.llm.baseUrl, apiKey)
-      applied = { ...next, llm: { ...next.llm, apiKey: '' } }
+      applied = { ...applied, llm: { ...applied.llm, apiKey: '' } }
     } catch (error) {
       // 服务端不可用时退化为仅当前页面内存生效
       keyError = (error as Error).message
+    }
+  }
+  if (JSON.stringify(applied.prompt) !== JSON.stringify(config.value.prompt)) {
+    try {
+      const saved = await saveServerPrompt(applied.prompt)
+      serverPrompt.value = saved
+      applied = {
+        ...applied,
+        prompt: { presetId: saved.presetId, text: saved.text, quickPrompts: [...saved.quickPrompts] },
+      }
+    } catch (error) {
+      // 未登录管理员会话或服务不可用时，仅保存到本机
+      promptError = (error as Error).message
     }
   }
   config.value = applied
@@ -322,7 +355,11 @@ async function applySettings(next: AppConfig): Promise<void> {
   stopSpeaking()
   talking.value = false
   await refreshStatus()
-  if (keyError) statusText.value = `已保存设置，但密钥未能存到服务端：${keyError}`
+  const notes = [
+    keyError && `密钥未能存到服务端：${keyError}`,
+    promptError && `提示词未能同步到服务端：${promptError}`,
+  ].filter(Boolean)
+  if (notes.length) statusText.value = `已保存设置，但${notes.join('；')}`
 }
 
 async function refreshStatus(): Promise<void> {
@@ -340,6 +377,7 @@ async function refreshStatus(): Promise<void> {
 }
 
 onMounted(() => {
+  void refreshServerPrompt()
   void refreshStatus()
   if (import.meta.env.DEV) {
     // 仅开发环境暴露测试入口，生产构建不包含
@@ -411,9 +449,11 @@ onBeforeUnmount(() => {
       :open="settingsOpen"
       :config="config"
       :server-keys="serverKeys"
+      :server-prompt="serverPrompt"
       @close="closeSettings"
       @save="applySettings"
       @server-keys="serverKeys = $event"
+      @server-prompt="serverPrompt = $event"
     />
   </div>
 </template>
