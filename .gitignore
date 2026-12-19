@@ -1,0 +1,26 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Node
+node_modules/
+voice-chat-kiosk/dist/
+
+# Local ASR models (re-download via voice-chat/asr-server/download_model.py)
+voice-chat/asr-server/matcha-icefall-zh-baker/
+voice-chat/asr-server/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/
+*.onnx
+
+# Tooling / IDE / runtime state
+.workbuddy/
+.mimosa/
+.playwright-cli/
+.screenshots/
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store

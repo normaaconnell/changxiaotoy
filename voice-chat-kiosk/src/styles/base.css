@@ -1,0 +1,61 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  /* 55 寸竖屏（1080×1920）约 28px；同时兼容桌面调试分辨率 */
+  font-size: clamp(16px, 1.1vh + 0.55vw, 30px);
+  height: 100%;
+}
+
+body {
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC',
+    'Segoe UI', sans-serif;
+  color: #2a2118;
+  background:
+    radial-gradient(70rem 34rem at 12% 0%, #fffdf6 0%, rgba(255, 253, 246, 0) 62%),
+    radial-gradient(52rem 40rem at 100% 10%, #ffe8b0 0%, rgba(255, 232, 176, 0) 58%),
+    linear-gradient(180deg, #fff8e8 0%, #fdf0d2 100%);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  height: 100%;
+}
+
+select,
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: #2b7fd4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>语音对话</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --panel: #ffffff;
+    --border: #e3e8ef;
+    --text: #1f2937;
+    --text-2: #6b7280;
+    --accent: #2563eb;
+    --accent-2: #1d4ed8;
+    --user-bubble: #2563eb;
+    --danger: #dc2626;
+    --radius: 14px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 17px; font-weight: 600; }
+  header .actions { display: flex; gap: 8px; }
+  .icon-btn {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    color: var(--text-2);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .icon-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+  /* 历史对话区 */
+  #chat {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .msg {
+    max-width: 76%;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    line-height: 1.6;
+    font-size: 15px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    box-shadow: 0 1px 2px rgba(0,0,0,.05);
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: var(--user-bubble);
+    color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.assistant {
+    align-self: flex-start;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+  }
+  .msg .tag {
+    display: block;
+    font-size: 11px;
+    opacity: .75;
+    margin-bottom: 4px;
+  }
+  .msg p { margin: 2px 0; }
+  .msg h4 { font-size: 14.5px; margin: 8px 0 2px; }
+  .msg ul { margin: 4px 0 4px 18px; }
+  .msg li { margin: 2px 0; }
+  .msg pre {
+    background: rgba(0,0,0,.06);
+    border-radius: 8px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    font-size: 13px;
+    margin: 4px 0;
+  }
+  .msg code {
+    background: rgba(0,0,0,.06);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 13px;
+    font-family: Consolas, monospace;
+  }
+  .msg pre code { background: none; padding: 0; }
+  .msg a { color: inherit; }
+  .reasoning {
+    display: block;
+    font-size: 12px;
+    color: var(--text-2);
+    font-style: italic;
+    white-space: pre-wrap;
+    word-break: break-word;
+    border-left: 3px solid var(--border);
+    padding-left: 8px;
+    margin-bottom: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+  .msg.error {
+    align-self: center;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: var(--danger);
+    max-width: 90%;
+    font-size: 13px;
+  }
+  .cursor {
+    display: inline-block;
+    width: 8px; height: 15px;
+    background: var(--text-2);
+    vertical-align: -2px;
+    animation: blink .8s infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  #empty-hint {
+    margin: auto;
+    text-align: center;
+    color: var(--text-2);
+    font-size: 14px;
+    line-height: 2;
+  }
+
+  /* 底部操作区 */
+  footer {
+    flex-shrink: 0;
+    padding: 14px 20px 18px;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  #status {
+    font-size: 13px;
+    color: var(--text-2);
+    min-height: 18px;
+  }
+  #status.rec { color: var(--danger); font-weight: 600; }
+  #mic-btn {
+    position: relative; /* 聆听波纹圆环的定位基准 */
+    width: 128px; height: 128px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* 录音时向外扩散的双层波纹（错相 0.8s），平时隐藏 */
+  #mic-btn::before,
+  #mic-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 3px solid rgba(220, 38, 38, .45);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #mic-btn.rec::before { animation: rec-ring 1.6s ease-out infinite; }
+  #mic-btn.rec::after  { animation: rec-ring 1.6s .8s ease-out infinite; }
+  #mic-btn svg {
+    width: 100%; height: 100%;
+    overflow: visible;
+    display: block;
+    filter: drop-shadow(0 6px 16px rgba(37,99,235,.25));
+    transition: transform .15s, filter .3s;
+    /* 回到待机（rec/busy/talk 类移除）时播放一次落地缓冲；页面加载时即入场动画 */
+    animation: settle .55s cubic-bezier(.22, 1, .36, 1);
+  }
+  #mic-btn:hover svg { transform: scale(1.07); }
+  #mic-btn:active svg { transform: scale(.95); }
+  /* 触发录音：弹性起跳（上弹→压扁→归位），结束后无缝接入 bounce 循环 */
+  #mic-btn.rec svg {
+    animation:
+      rec-pop .5s cubic-bezier(.36, .07, .19, .97) both,
+      bounce .5s .5s infinite alternate ease-in-out;
+    filter: drop-shadow(0 6px 16px rgba(220, 38, 38, .35));
+  }
+  #mic-btn.busy svg { animation: wiggle 1s infinite ease-in-out; }
+  #mic-btn.talk svg { animation: bounce .35s infinite alternate ease-in-out; }
+  #mic-btn:disabled svg { opacity: .55; animation: none; cursor: not-allowed; }
+  @keyframes bounce {
+    from { transform: translateY(0) scale(1); }
+    to   { transform: translateY(-10px) scale(1.04); }
+  }
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(-4deg); }
+    50%      { transform: rotate(4deg); }
+  }
+  @keyframes rec-pop {
+    0%   { transform: translateY(0) scale(1); }
+    40%  { transform: translateY(-14px) scale(1.1); }
+    70%  { transform: translateY(3px) scale(.95, 1.05); } /* 蓄力压扁 */
+    100% { transform: translateY(0) scale(1); }           /* 终帧 = bounce 起始帧，保证衔接无跳变 */
+  }
+  @keyframes settle {
+    0%   { transform: translateY(-8px) scale(1.03, .97); }
+    50%  { transform: translateY(2px) scale(.97, 1.03); } /* 落地压扁 */
+    78%  { transform: translateY(-1px) scale(1.01, .99); }/* 小回弹 */
+    100% { transform: translateY(0) scale(1); }
+  }
+  @keyframes rec-ring {
+    0%        { transform: scale(1);    opacity: .75; }
+    70%, 100% { transform: scale(1.14); opacity: 0; }
+  }
+
+  /* ===== 角色部件动画（SVG 内部，viewBox 坐标系） ===== */
+  /* 待机：风车慢转、身体呼吸、手臂轻摆、偶尔眨眼、微笑 */
+  #m-blades { transform-origin: 77px 28px; animation: m-spin 16s linear infinite; }
+  #m-torso  { transform-origin: 100px 176px; animation: m-breathe 3.4s ease-in-out infinite alternate; }
+  .m-arm-l  { transform-origin: 28px 115px; animation: m-sway-l 3.2s ease-in-out infinite alternate; }
+  .m-arm-r  { transform-origin: 172px 115px; animation: m-sway-r 3.2s ease-in-out infinite alternate; }
+  .m-foot-l { transform-origin: 77px 176px; }
+  .m-foot-r { transform-origin: 119px 176px; }
+  .m-pupil  { transform-box: fill-box; transform-origin: center; animation: m-blink 4.4s infinite; }
+  #m-mouth-smile { transition: opacity .15s; }
+  #m-mouth-open-g { opacity: 0; transition: opacity .15s; }
+  #m-mouth-open {
+    transform-origin: 106px 117px;
+    transform: scaleY(.4);
+    transition: transform .18s ease;
+  }
+
+  /* 录音（聆听）：风车加速、手臂举起、双脚打拍、张嘴倾听 */
+  #mic-btn.rec #m-blades { animation-duration: 6s; } /* 仅改时长，旋转不重启 */
+  #mic-btn.rec .m-arm-l { animation: m-arm-up-l .6s ease-in-out infinite alternate; }
+  #mic-btn.rec .m-arm-r { animation: m-arm-up-r .6s ease-in-out infinite alternate; }
+  #mic-btn.rec .m-foot-l { animation: m-kick-l .5s ease-in-out infinite alternate; }
+  #mic-btn.rec .m-foot-r { animation: m-kick-r .5s -.25s ease-in-out infinite alternate; }
+  #mic-btn.rec #m-mouth-smile { opacity: 0; }
+  #mic-btn.rec #m-mouth-open-g { opacity: 1; }
+  #mic-btn.rec #m-mouth-open { transform: scaleY(1); }
+
+  /* 思考：风车飞转（头脑风暴）、眼睛左右打量、抿成小嘴 */
+  #mic-btn.busy #m-blades { animation-duration: 2.2s; }
+  #mic-btn.busy #m-eyes { animation: m-look 2.2s ease-in-out infinite alternate; }
+  #mic-btn.busy #m-mouth-smile { opacity: 0; }
+  #mic-btn.busy #m-mouth-open-g { opacity: 1; }
+
+  /* 朗读：嘴巴开合“说话”、手臂挥舞、双脚打拍 */
+  #mic-btn.talk #m-blades { animation-duration: 5s; }
+  #mic-btn.talk #m-mouth-smile { opacity: 0; }
+  #mic-btn.talk #m-mouth-open-g { opacity: 1; }
+  #mic-btn.talk #m-mouth-open { animation: m-flap .24s ease-in-out infinite alternate; }
+  #mic-btn.talk .m-arm-l { animation: m-wave-l .4s ease-in-out infinite alternate; }
+  #mic-btn.talk .m-arm-r { animation: m-wave-r .4s ease-in-out infinite alternate; }
+  #mic-btn.talk .m-foot-l { animation: m-kick-l .5s ease-in-out infinite alternate; }
+  #mic-btn.talk .m-foot-r { animation: m-kick-r .5s -.25s ease-in-out infinite alternate; }
+
+  @keyframes m-spin { to { transform: rotate(360deg); } }
+  @keyframes m-breathe {
+    from { transform: scaleY(1); }
+    to   { transform: scaleY(1.02) scaleX(.995); }
+  }
+  @keyframes m-blink {
+    0%, 92%, 100% { transform: scaleY(1); }
+    95%           { transform: scaleY(.08); }
+  }
+  @keyframes m-sway-l { from { transform: rotate(3deg); } to { transform: rotate(-5deg); } }
+  @keyframes m-sway-r { from { transform: rotate(-3deg); } to { transform: rotate(5deg); } }
+  @keyframes m-arm-up-l { from { transform: rotate(30deg); } to { transform: rotate(38deg); } }
+  @keyframes m-arm-up-r { from { transform: rotate(-30deg); } to { transform: rotate(-38deg); } }
+  @keyframes m-wave-l { from { transform: rotate(16deg); } to { transform: rotate(42deg); } }
+  @keyframes m-wave-r { from { transform: rotate(-16deg); } to { transform: rotate(-42deg); } }
+  @keyframes m-kick-l { from { transform: rotate(7deg); } to { transform: rotate(-7deg); } }
+  @keyframes m-kick-r { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+  @keyframes m-look { from { transform: translateX(-2.5px); } to { transform: translateX(2.5px); } }
+  @keyframes m-flap { from { transform: scaleY(1); } to { transform: scaleY(.3); } }
+
+  /* 减弱动态偏好：角色（含部件）完全静止，仅保留一圈静态红环作录音指示 */
+  @media (prefers-reduced-motion: reduce) {
+    #mic-btn svg,
+    #mic-btn.rec svg,
+    #mic-btn.busy svg,
+    #mic-btn.talk svg,
+    #mic-btn svg * { animation: none; }
+    #mic-btn.rec::before { animation: none; opacity: .6; }
+    #mic-btn.rec::after  { animation: none; opacity: 0; }
+  }
+
+  /* 设置弹窗 */
+  #modal-mask {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.4);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+  }
+  #modal-mask.show { display: flex; }
+  #modal {
+    background: var(--panel);
+    border-radius: 16px;
+    padding: 24px;
+    width: 90%;
+    max-width: 440px;
+  }
+  #modal h2 { font-size: 16px; margin-bottom: 6px; }
+  #modal .tip { font-size: 12px; color: var(--text-2); margin-bottom: 16px; line-height: 1.6; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 13px; color: var(--text-2); margin-bottom: 5px; }
+  .field input {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 14px;
+    outline: none;
+  }
+  .field input:focus { border-color: var(--accent); }
+  .modal-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { background: var(--accent-2); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎙️ 语音对话</h1>
+  <div class="actions">
+    <button class="icon-btn" id="tts-btn">🔊 播报：开</button>
+    <button class="icon-btn" id="clear-btn">清空对话</button>
+    <button class="icon-btn" id="settings-btn">⚙️ 设置</button>
+  </div>
+</header>
+
+<div id="chat">
+  <div id="empty-hint">
+    点击小风车开始提问<br>
+    再次点击结束，语音将自动转为文字并发送给 AI
+  </div>
+</div>
+
+<footer>
+  <div id="status">点击小风车开始说话</div>
+  <button id="mic-btn" title="点击提问 / 再点一次获得回复">
+    <svg id="mascot" viewBox="0 0 200 200" role="img" aria-label="小风车">
+      <defs>
+        <radialGradient id="g-body" cx="40%" cy="28%" r="80%">
+          <stop offset="0%" stop-color="#FFF9E0"/>
+          <stop offset="45%" stop-color="#FFE9A0"/>
+          <stop offset="100%" stop-color="#F6BE45"/>
+        </radialGradient>
+        <linearGradient id="g-limb" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFEDB0"/>
+          <stop offset="100%" stop-color="#F9CB5A"/>
+        </linearGradient>
+      </defs>
+      <!-- 脚（身体后面，踝部为轴） -->
+      <g class="m-foot-l"><ellipse cx="77" cy="184" rx="22" ry="10.5" fill="url(#g-limb)"/></g>
+      <g class="m-foot-r"><ellipse cx="119" cy="184" rx="22" ry="10.5" fill="url(#g-limb)"/></g>
+      <!-- 手臂（身体两侧，肩部为轴，三指小手） -->
+      <g class="m-arm-l">
+        <ellipse cx="15" cy="115" rx="13.5" ry="9" fill="url(#g-limb)" transform="rotate(-18 15 115)"/>
+        <circle cx="5.5" cy="110" r="3.4" fill="url(#g-limb)"/>
+        <circle cx="3.5" cy="116" r="3.4" fill="url(#g-limb)"/>
+        <circle cx="5.5" cy="122" r="3.4" fill="url(#g-limb)"/>
+      </g>
+      <g class="m-arm-r">
+        <ellipse cx="185" cy="114" rx="13.5" ry="9" fill="url(#g-limb)" transform="rotate(18 185 114)"/>
+        <circle cx="194.5" cy="109" r="3.4" fill="url(#g-limb)"/>
+        <circle cx="196.5" cy="115" r="3.4" fill="url(#g-limb)"/>
+        <circle cx="194.5" cy="121" r="3.4" fill="url(#g-limb)"/>
+      </g>
+      <!-- 身体 + 脸（呼吸以底部为轴，脚不跟着动） -->
+      <g id="m-torso">
+        <ellipse cx="93" cy="52" rx="16" ry="10" fill="url(#g-body)"/>
+        <path d="M 100 48 C 141 48 174 76 174 112 C 174 148 141 174 100 174 C 59 174 26 148 26 112 C 26 76 59 48 100 48 Z" fill="url(#g-body)"/>
+        <g id="m-face">
+          <g id="m-eyes">
+            <g class="m-eye">
+              <g class="m-pupil">
+                <ellipse cx="91" cy="99" rx="5" ry="5.4" fill="#3A2415"/>
+                <circle cx="89.4" cy="97.2" r="1.7" fill="#fff"/>
+              </g>
+            </g>
+            <g class="m-eye">
+              <g class="m-pupil">
+                <ellipse cx="121" cy="98" rx="5" ry="5.4" fill="#3A2415"/>
+                <circle cx="119.4" cy="96.2" r="1.7" fill="#fff"/>
+              </g>
+            </g>
+          </g>
+          <!-- 雀斑 -->
+          <g fill="#C8892B" opacity=".65">
+            <circle cx="74" cy="107" r="1.15"/><circle cx="78" cy="105" r="1.15"/><circle cx="82" cy="107" r="1.15"/>
+            <circle cx="76" cy="111" r="1.15"/><circle cx="80" cy="110" r="1.15"/>
+            <circle cx="126" cy="105" r="1.15"/><circle cx="130" cy="107" r="1.15"/><circle cx="122" cy="107" r="1.15"/>
+            <circle cx="128" cy="110" r="1.15"/><circle cx="124" cy="111" r="1.15"/>
+          </g>
+          <!-- 嘴巴：待机微笑线 / 录音与说话时张开 -->
+          <g id="m-mouth">
+            <path id="m-mouth-smile" d="M 80 114 Q 106 150 133 115" fill="none" stroke="#4A2A10" stroke-width="3" stroke-linecap="round"/>
+            <g id="m-mouth-open-g">
+              <path id="m-mouth-open" d="M 80 114 Q 106 150 133 115 Q 106 127 80 114 Z" fill="#4A2A10"/>
+            </g>
+          </g>
+        </g>
+      </g>
+      <!-- 风车（头顶微倾，叶片独立旋转） -->
+      <g id="m-pinwheel" transform="rotate(-12 77 28)">
+        <g id="m-blades">
+          <path d="M 77 28 L 77 -2 Q 93 6 87 26 Q 82 28 77 28 Z" fill="#35A9E0"/>
+          <path d="M 77 28 L 107 28 Q 99 44 79 38 Q 77 33 77 28 Z" fill="#9FDCF7"/>
+          <path d="M 77 28 L 77 58 Q 61 50 67 30 Q 72 28 77 28 Z" fill="#35A9E0"/>
+          <path d="M 77 28 L 47 28 Q 55 12 75 18 Q 77 23 77 28 Z" fill="#9FDCF7"/>
+        </g>
+        <circle cx="77" cy="28" r="3.5" fill="#fff"/>
+      </g>
+    </svg>
+  </button>
+</footer>
+
+<div id="modal-mask">
+  <div id="modal">
+    <h2>⚙️ 大模型设置</h2>
+    <p class="tip">当前使用 Z.ai GLM Coding Plan（OpenAI 兼容协议）。密钥只在当前页面使用，请求时发送给所选模型服务。</p>
+    <div class="field">
+      <label>API 地址（Base URL）</label>
+      <input id="cfg-base" placeholder="https://api.z.ai/api/coding/paas/v4">
+    </div>
+    <div class="field">
+      <label>Z.ai API Key</label>
+      <input id="cfg-key" type="password" placeholder="在 Z.ai 控制台获取 API Key">
+    </div>
+    <div class="field">
+      <label>模型名称</label>
+      <input id="cfg-model" placeholder="glm-4.7">
+    </div>
+    <div class="field">
+      <label>语音识别服务地址（本地 SenseVoice，留空则只用浏览器识别）</label>
+      <input id="cfg-asr" placeholder="http://127.0.0.1:8730">
+    </div>
+    <div class="field">
+      <label>朗读引擎</label>
+      <select id="cfg-tts-engine">
+        <option value="local">本地 matcha（离线，Baker 女声）</option>
+        <option value="edge">Edge TTS（云端，音质更好，需联网）</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>朗读音色（仅 Edge 引擎生效）</label>
+      <input id="cfg-voice" placeholder="zh-CN-XiaoxiaoNeural">
+    </div>
+    <div class="modal-btns">
+      <button class="btn" id="modal-cancel">取消</button>
+      <button class="btn primary" id="modal-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============ 配置（localStorage 持久化） ============
+// 大模型：Z.ai GLM Coding Plan（OpenAI 兼容协议）
+// 语音识别：优先本地 SenseVoice-Small（asr-server），不可达时自动退回 Web Speech API
+const DEFAULT_CFG = {
+  base: "https://api.z.ai/api/coding/paas/v4",
+  key: "",
+  model: "glm-4.7",
+  asrUrl: "http://127.0.0.1:8730",
+  ttsOn: true,
+  ttsVoice: "zh-CN-XiaoxiaoNeural",
+  ttsEngine: "local", // local = 本地 matcha（离线）| edge = Edge TTS（云端音质更好）
+};
+let cfg = loadCfg();
+function loadCfg() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("voice-chat-cfg-v3") || "{}");
+    if (saved.key) localStorage.setItem("voice-chat-cfg-v3", JSON.stringify({...saved, key: ""}));
+    return { ...DEFAULT_CFG, ...saved };
+  } catch { return { ...DEFAULT_CFG }; }
+}
+function saveCfg() {
+  localStorage.setItem("voice-chat-cfg-v3", JSON.stringify({...cfg, key: ""}));
+}
+
+// ============ DOM ============
+const chatEl = document.getElementById("chat");
+const emptyHint = document.getElementById("empty-hint");
+const statusEl = document.getElementById("status");
+const micBtn = document.getElementById("mic-btn");
+const clearBtn = document.getElementById("clear-btn");
+const ttsBtn = document.getElementById("tts-btn");
+const settingsBtn = document.getElementById("settings-btn");
+const modalMask = document.getElementById("modal-mask");
+
+// ============ 对话状态 ============
+// [{role:"user"|"assistant", content:"..."}]，system 不入列，每次请求前拼上
+let history = [];
+let busy = false; // 正在调用模型
+let llmController = null; // 用于中止生成
+const SYSTEM_PROMPT = "你是一个友好的语音助手。用户的提问通过语音识别输入，可能有少量转写错误，请结合上下文合理理解。回答保持简洁口语化，适合语音场景阅读。";
+
+// 历史持久化（localStorage，刷新不丢）
+const HISTORY_KEY = "voice-chat-history-v1";
+function saveHistory() {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-100))); } catch {}
+}
+function restoreHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (Array.isArray(saved) && saved.length) {
+      emptyHint.style.display = "none";
+      for (const m of saved) {
+        history.push(m);
+        addBubble(m.role, m.content, m.role === "assistant"); // 历史中的 AI 回复同样按 Markdown 渲染
+      }
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function setStatus(text, rec = false) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle("rec", rec);
+}
+
+function addBubble(role, text, asMarkdown = false) {
+  emptyHint.style.display = "none";
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  const tag = document.createElement("span");
+  tag.className = "tag";
+  tag.textContent = role === "user" ? "我" : "AI";
+  div.appendChild(tag);
+  const body = document.createElement("span");
+  if (asMarkdown) body.innerHTML = renderMarkdown(text || "");
+  else body.textContent = text || "";
+  div.appendChild(body);
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return body;
+}
+
+function addError(text) {
+  emptyHint.style.display = "none";
+  const div = document.createElement("div");
+  div.className = "msg error";
+  div.textContent = "⚠️ " + text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+// ============ Markdown 渲染与朗读剥离 ============
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// 行内元素（输入已 HTML 转义，仅生成受控标签）
+function inlineMd(s) {
+  return s
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+// 轻量 Markdown 渲染（转义后仅生成受控标签，防注入）
+function renderMarkdown(md) {
+  const lines = escapeHtml(md || "").split("\n");
+  const out = [];
+  let inCode = false, codeBuf = [], listOpen = false;
+  const closeList = () => { if (listOpen) { out.push("</ul>"); listOpen = false; } };
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      closeList();
+      if (inCode) { out.push("<pre><code>" + codeBuf.join("\n") + "</code></pre>"); codeBuf = []; inCode = false; }
+      else inCode = true;
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    const t = line.trim();
+    if (!t) { closeList(); continue; }
+    const h = t.match(/^#{1,6}\s+(.*)$/);
+    if (h) { closeList(); out.push("<h4>" + inlineMd(h[1]) + "</h4>"); continue; }
+    if (/^[-*+]\s+/.test(t) || /^\d+\.\s+/.test(t)) {
+      if (!listOpen) { out.push("<ul>"); listOpen = true; }
+      out.push("<li>" + inlineMd(t.replace(/^([-*+]|\d+\.)\s+/, "")) + "</li>");
+      continue;
+    }
+    closeList();
+    out.push("<p>" + inlineMd(t) + "</p>");
+  }
+  closeList();
+  if (inCode) out.push("<pre><code>" + codeBuf.join("\n") + "</code></pre>");
+  return out.join("");
+}
+
+// 从渲染后的气泡 DOM 提取朗读文本（单一数据源：屏幕显示什么，就读什么）
+function extractSpeechText(el) {
+  if (!el) return "";
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll("pre").forEach((p) => p.replaceWith("，代码省略。")); // 代码块：不读代码
+  clone.querySelectorAll("img").forEach((i) => i.remove());                     // 图片：不读
+  clone.querySelectorAll("a").forEach((a) => { a.replaceWith(a.textContent + "。"); }); // 链接后补停顿
+  // 克隆节点不在文档中，innerText 不可靠，改为给块级元素补换行
+  clone.querySelectorAll("p, li, h4").forEach((n) => n.append("\n"));
+  clone.querySelectorAll("br").forEach((n) => n.replaceWith("\n"));
+  let t = clone.textContent || "";
+  t = t.replace(/\|/g, "，");                            // 表格竖线改停顿
+  t = t.replace(/[ \t]+\n/g, "\n").replace(/\n{2,}/g, "\n");
+  return t.trim();
+}
+
+// 朗读前剥离 Markdown 语法（兜底路径：气泡渲染不可用时对原文做减法）
+function stripMarkdown(md) {
+  let t = md || "";
+  t = t.replace(/```[\s\S]*?```/g, "，代码省略。");   // 代码块：不读代码
+  t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, "");         // 图片：整个去掉
+  t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");      // 链接：只读文字
+  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, "");           // 标题井号
+  t = t.replace(/^\s{0,3}>\s?/gm, "");                // 引用符
+  t = t.replace(/^\s*[-*+]\s+/gm, "");                // 列表符号
+  t = t.replace(/`([^`]*)`/g, "$1");                  // 行内代码反引号
+  t = t.replace(/(\*\*\*|\*\*|\*|__|~~|_)/g, "");     // 加粗/斜体/删除线符号
+  t = t.replace(/^\s*\|[\s:|-]+\|\s*$/gm, "");        // 表格分隔行
+  t = t.replace(/\|/g, "，");                          // 表格竖线改停顿
+  t = t.replace(/<\/?[a-zA-Z][^>]*>/g, "");           // 残留 HTML 标签
+  t = t.replace(/[ \t]+\n/g, "\n").replace(/\n{2,}/g, "\n");
+  return t.trim();
+}
+
+// ============ 语音播报（TTS） ============
+let currentAudio = null;
+
+function stopSpeaking() {
+  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+async function speak(text) {
+  if (!cfg.ttsOn || !text) return;
+  const clean = stripMarkdown(text); // 朗读前剥离 Markdown 符号（对已渲染提取的文本无害）
+  if (!clean) return;
+  stopSpeaking();
+  // 按设置选择引擎，失败自动切换到另一引擎，最后退回浏览器 speechSynthesis
+  const tryEngine = async (engine) => {
+    const res = await fetch(cfg.asrUrl.replace(/\/+$/, "") + "/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, voice: cfg.ttsVoice, engine }),
+    });
+    if (!res.ok) throw new Error("tts http " + res.status);
+    const blob = await res.blob();
+    currentAudio = new Audio(URL.createObjectURL(blob));
+    currentAudio.onended = currentAudio.onpause = () => micBtn.classList.remove("talk");
+    await currentAudio.play();
+    micBtn.classList.add("talk"); // 朗读期间小风车跳动
+  };
+  const order = cfg.ttsEngine === "local" ? ["local", "edge"] : ["edge", "local"];
+  for (const engine of order) {
+    try {
+      await tryEngine(engine);
+      return;
+    } catch (e) { /* 引擎不可用，尝试下一个 */ }
+  }
+  if (!window.speechSynthesis) return; // 无兜底则静默失败
+  try {
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = "zh-CN";
+    u.onstart = () => micBtn.classList.add("talk");
+    u.onend = u.onerror = () => micBtn.classList.remove("talk");
+    speechSynthesis.speak(u);
+  } catch {}
+}
+
+function updateTtsBtn() {
+  ttsBtn.textContent = cfg.ttsOn ? "🔊 播报：开" : "🔇 播报：关";
+}
+ttsBtn.onclick = () => {
+  cfg.ttsOn = !cfg.ttsOn;
+  saveCfg();
+  updateTtsBtn();
+  if (!cfg.ttsOn) stopSpeaking();
+};
+updateTtsBtn();
+
+clearBtn.onclick = () => {
+  if (history.length && !confirm("确定清空所有对话记录吗？")) return;
+  history = [];
+  localStorage.removeItem(HISTORY_KEY);
+  stopSpeaking();
+  chatEl.innerHTML = "";
+  chatEl.appendChild(emptyHint);
+  emptyHint.style.display = "";
+  setStatus("点击小风车开始说话");
+};
+
+// ============ 语音识别（双引擎） ============
+// 引擎 A：本地 SenseVoice-Small（MediaRecorder WAV 上传到 asr-server）
+// 引擎 B：Web Speech API（浏览器内置，兜底）
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let recording = false;
+let recMode = null;          // "asr" | "webspeech"
+let finalTranscript = "";
+
+// --- 本地 ASR 可达性检测（5s 缓存） ---
+let asrCache = { ok: false, ts: 0 };
+async function checkAsrServer() {
+  if (!cfg.asrUrl) return false;
+  if (Date.now() - asrCache.ts < 5000) return asrCache.ok;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2000);
+    const res = await fetch(cfg.asrUrl.replace(/\/+$/, "") + "/health", { signal: ctrl.signal });
+    clearTimeout(timer);
+    asrCache = { ok: res.ok, ts: Date.now() };
+  } catch { asrCache = { ok: false, ts: Date.now() }; }
+  return asrCache.ok;
+}
+
+// --- Web Speech API 兜底引擎 ---
+if (SR) {
+  recognition = new SR();
+  recognition.lang = "zh-CN";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+
+  recognition.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finalTranscript += t;
+      else interim += t;
+    }
+    const preview = (finalTranscript + interim).trim();
+    setStatus(preview ? "识别中：" + preview : "正在聆听，请说话…", true);
+  };
+
+  recognition.onerror = (e) => {
+    recording = false;
+    micBtn.classList.remove("rec");
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      setStatus("麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问");
+    } else if (e.error === "no-speech") {
+      setStatus("没有识别到语音，请再试一次");
+    } else if (e.error === "network") {
+      setStatus("语音识别网络异常，请检查网络后重试");
+    } else {
+      setStatus("识别出错：" + e.error);
+    }
+  };
+
+  recognition.onend = () => {
+    if (recording && recMode === "webspeech") finishWebSpeech();
+  };
+}
+
+function finishWebSpeech() {
+  recording = false;
+  recMode = null;
+  micBtn.classList.remove("rec");
+  const text = finalTranscript.trim();
+  finalTranscript = "";
+  if (text) {
+    setStatus("识别完成，正在请求 AI…");
+    handleUserInput(text);
+  } else {
+    setStatus("没有识别到语音内容，请再试一次");
+  }
+}
+
+// --- 本地 SenseVoice：WAV 采集与编码 ---
+let audioCtx = null;
+let mediaStream = null;
+let processorNode = null;
+let wavChunks = [];
+let wavSampleRate = 16000;
+
+async function startAsrRecording() {
+  mediaStream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+  });
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+  wavSampleRate = audioCtx.sampleRate;
+  const source = audioCtx.createMediaStreamSource(mediaStream);
+  processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+  wavChunks = [];
+  processorNode.onaudioprocess = (e) => {
+    wavChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  };
+  // 静音增益接 destination，保证 ScriptProcessor 正常驱动且不外放
+  const silent = audioCtx.createGain();
+  silent.gain.value = 0;
+  source.connect(processorNode);
+  processorNode.connect(silent);
+  silent.connect(audioCtx.destination);
+}
+
+async function stopAsrCapture() {
+  if (processorNode) { processorNode.onaudioprocess = null; processorNode.disconnect(); }
+  if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
+  if (audioCtx) await audioCtx.close();
+  audioCtx = null; mediaStream = null; processorNode = null;
+}
+
+async function transcribeWav() {
+  // 合并 PCM 片段
+  const total = wavChunks.reduce((n, c) => n + c.length, 0);
+  if (total === 0) return "";
+  const pcm = new Float32Array(total);
+  let off = 0;
+  for (const c of wavChunks) { pcm.set(c, off); off += c.length; }
+  wavChunks = [];
+
+  // 编码 16bit PCM WAV
+  const buffer = new ArrayBuffer(44 + total * 2);
+  const view = new DataView(buffer);
+  const wstr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  wstr(0, "RIFF"); view.setUint32(4, 36 + total * 2, true); wstr(8, "WAVE");
+  wstr(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, wavSampleRate, true);
+  view.setUint32(28, wavSampleRate * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); wstr(36, "data"); view.setUint32(40, total * 2, true);
+  for (let i = 0; i < total; i++) {
+    const s = Math.max(-1, Math.min(1, pcm[i]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+
+  setStatus("上传录音中…");
+  const form = new FormData();
+  form.append("file", new Blob([buffer], { type: "audio/wav" }), "record.wav");
+  const res = await fetch(cfg.asrUrl.replace(/\/+$/, "") + "/transcribe", {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let msg = "HTTP " + res.status;
+    try { msg = (await res.json()).detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  const data = await res.json();
+  return (data.text || "").trim();
+}
+
+micBtn.onclick = async () => {
+  if (busy) {
+    // 思考/生成期间点击 = 中止本次请求
+    if (llmController) llmController.abort();
+    return;
+  }
+
+  if (recording) {
+    if (recMode === "webspeech") {
+      recognition.stop();
+      finishWebSpeech();
+      return;
+    }
+    // 本地 ASR 模式：停止采集 -> 上传转写
+    recording = false;
+    recMode = null;
+    micBtn.classList.remove("rec");
+    setStatus("识别中（本地 SenseVoice）…");
+    try {
+      await stopAsrCapture();
+      const text = await transcribeWav();
+      if (text) {
+        setStatus("识别完成，正在请求 AI…");
+        handleUserInput(text);
+      } else {
+        setStatus("没有识别到语音内容，请再试一次");
+      }
+    } catch (err) {
+      setStatus("本地识别失败：" + err.message);
+    }
+    return;
+  }
+
+  // ---- 开始录音 ----
+  stopSpeaking(); // 打断正在播报的语音
+  const asrOk = await checkAsrServer();
+  if (asrOk) {
+    recMode = "asr";
+    try {
+      await startAsrRecording();
+      recording = true;
+      micBtn.classList.add("rec");
+      setStatus("正在聆听，请说话…（本地 SenseVoice，再次点击结束）", true);
+    } catch (err) {
+      recMode = null;
+      if (err.name === "NotAllowedError") {
+        setStatus("麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问");
+      } else {
+        setStatus("录音启动失败：" + err.message);
+      }
+    }
+  } else if (SR) {
+    recMode = "webspeech";
+    finalTranscript = "";
+    recording = true;
+    micBtn.classList.add("rec");
+    setStatus("正在聆听，请说话…（浏览器识别，再次点击结束）", true);
+    try {
+      recognition.start();
+    } catch {
+      recording = false;
+      recMode = null;
+      micBtn.classList.remove("rec");
+        setStatus("录音启动失败，请重试");
+    }
+  } else {
+    setStatus("本地识别服务未启动（asr-server/server.py），且浏览器不支持语音识别");
+  }
+};
+
+// ============ 大模型调用（流式） ============
+async function handleUserInput(text) {
+  stopSpeaking(); // 打断正在播报的语音
+  addBubble("user", text);
+  history.push({ role: "user", content: text });
+  saveHistory();
+  await callLLM();
+}
+
+async function callLLM() {
+  if (busy) return;
+  if (!cfg.key) {
+    addError("还没有配置大模型接口。点击右上角「⚙️ 设置」填写 API 地址、Key 和模型名称。");
+    return;
+  }
+  busy = true;
+  micBtn.classList.add("busy"); // 思考/生成期间点击小风车 = 中止
+  setStatus("AI 正在思考…");
+
+  const bodyEl = addBubble("assistant", "");
+  const reasoningEl = document.createElement("span");
+  reasoningEl.className = "reasoning";
+  reasoningEl.style.display = "none";
+  bodyEl.parentElement.insertBefore(reasoningEl, bodyEl);
+  const cursor = document.createElement("span");
+  cursor.className = "cursor";
+  bodyEl.appendChild(cursor);
+
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    ...history.slice(-20), // 控制上下文长度
+  ];
+
+  let answer = "";
+  let reasoning = "";
+  let contentStarted = false;
+  const startTime = Date.now();
+  const thinkTimer = setInterval(() => {
+    if (!contentStarted) {
+      setStatus(`AI 正在思考… ${Math.round((Date.now() - startTime) / 1000)}s（点麦克风可中止）`);
+    }
+  }, 500);
+  const controller = new AbortController();
+  llmController = controller;
+
+  try {
+    const res = await fetch(cfg.base.replace(/\/+$/, "") + "/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + cfg.key,
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let msg = "HTTP " + res.status;
+      try {
+        const data = await res.json();
+        msg = data.error?.message || data.message || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop(); // 最后一行可能不完整，留在缓冲区
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          const chunk = JSON.parse(payload);
+          const delta = chunk.choices?.[0]?.delta;
+
+          // 思考过程：实时渲染（只保留尾部，避免长文本拖慢渲染）
+          if (delta?.reasoning_content) {
+            reasoning += delta.reasoning_content;
+            reasoningEl.style.display = "";
+            reasoningEl.textContent =
+              reasoning.length > 600 ? "…" + reasoning.slice(-600) : reasoning;
+            reasoningEl.scrollTop = reasoningEl.scrollHeight;
+            chatEl.scrollTop = chatEl.scrollHeight;
+          }
+
+          // 正文
+          if (delta?.content) {
+            if (!contentStarted) {
+              contentStarted = true;
+              setStatus("AI 正在回复…");
+            }
+            answer += delta.content;
+            bodyEl.innerHTML = renderMarkdown(answer); // Markdown 排版渲染
+            bodyEl.appendChild(cursor);
+            chatEl.scrollTop = chatEl.scrollHeight;
+          }
+        } catch {}
+      }
+    }
+
+    cursor.remove();
+    if (!answer) {
+      bodyEl.parentElement.remove();
+      addError(reasoning
+        ? "模型只输出了思考过程、没有正文（可能被截断），请重试或换用 glm-4.6 等非思考模型。"
+        : "模型没有返回内容，请检查模型名称是否正确。");
+    } else {
+      history.push({ role: "assistant", content: answer });
+      saveHistory();
+      setStatus("点击小风车开始说话");
+      speak(extractSpeechText(bodyEl) || stripMarkdown(answer)); // 朗读文本优先从渲染结果提取，兜底剥离原文
+    }
+  } catch (err) {
+    cursor.remove();
+    if (err.name === "AbortError") {
+      if (!answer) bodyEl.parentElement.remove();
+      setStatus(answer ? "已停止生成" : "已取消本次请求");
+    } else {
+      bodyEl.parentElement.remove();
+      addError("调用失败：" + err.message + (err.message.includes("Failed to fetch") ? "（请检查 API 地址是否正确、网络是否可达，以及接口是否允许网页直连/CORS）" : ""));
+      setStatus("调用失败，请检查设置或重试");
+    }
+    if (answer) { history.push({ role: "assistant", content: answer }); saveHistory(); }
+  } finally {
+    clearInterval(thinkTimer);
+    llmController = null;
+    busy = false;
+    micBtn.classList.remove("busy");
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
+}
+
+// ============ 设置弹窗 ============
+settingsBtn.onclick = () => {
+  document.getElementById("cfg-base").value = cfg.base;
+  document.getElementById("cfg-key").value = cfg.key;
+  document.getElementById("cfg-model").value = cfg.model;
+  document.getElementById("cfg-asr").value = cfg.asrUrl;
+  document.getElementById("cfg-voice").value = cfg.ttsVoice;
+  document.getElementById("cfg-tts-engine").value = cfg.ttsEngine || "local";
+  modalMask.classList.add("show");
+};
+document.getElementById("modal-cancel").onclick = () => modalMask.classList.remove("show");
+document.getElementById("modal-save").onclick = () => {
+  const base = document.getElementById("cfg-base").value.trim() || DEFAULT_CFG.base;
+  const key = document.getElementById("cfg-key").value.trim();
+  const model = document.getElementById("cfg-model").value.trim() || DEFAULT_CFG.model;
+  const asrUrl = document.getElementById("cfg-asr").value.trim();
+  const ttsVoice = document.getElementById("cfg-voice").value.trim() || DEFAULT_CFG.ttsVoice;
+  const ttsEngine = document.getElementById("cfg-tts-engine").value === "edge" ? "edge" : "local";
+  cfg = { base, key, model, asrUrl, ttsOn: cfg.ttsOn, ttsVoice, ttsEngine };
+  saveCfg();
+  asrCache = { ok: false, ts: 0 }; // 重新检测 ASR 服务
+  modalMask.classList.remove("show");
+  setStatus(cfg.key ? "设置已保存，点击小风车开始说话" : "设置已保存（尚未填写 API Key）");
+};
+modalMask.addEventListener("click", (e) => {
+  if (e.target === modalMask) modalMask.classList.remove("show");
+});
+
+// ============ 初始化 ============
+restoreHistory();
+(async () => {
+  const asrOk = await checkAsrServer();
+  const engine = asrOk ? "本地 SenseVoice" : (SR ? "浏览器内置" : "不可用");
+  setStatus(asrOk || SR ? `点击小风车开始说话（语音识别：${engine}）` : "语音识别不可用，请启动 asr-server/server.py");
+})();
+</script>
+</body>
+</html>
