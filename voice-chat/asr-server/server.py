@@ -27,6 +27,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from pydantic import BaseModel
 
+from llm_keys import load as load_server_keys, normalize_endpoint
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL_DIR = os.path.join(
     BASE_DIR, "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
@@ -297,15 +299,27 @@ TARGETS = {endpoint(base) for base in [
 ] if base.strip()}
 
 
+def server_key(url):
+    """读取服务端保存的共享密钥（管理员在展板设置里一次保存，所有客户端共用）。"""
+    entry = load_server_keys().get(url)
+    return entry["key"] if entry else ""
+
+
 def resolve_target(req):
-    url = endpoint(req.baseUrl)
-    if url not in TARGETS:
-        raise HTTPException(403, "代理地址未授权，请检查 KIOSK_EXTRA_BASES")
+    try:
+        url = normalize_endpoint(req.baseUrl)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     parts = urlsplit(url)
     local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+    stored = server_key(url)
+    # 管理员为自定义地址保存过密钥即视为授权，便于接入白名单以外的 OpenAI 兼容服务
+    if url not in TARGETS and not stored:
+        raise HTTPException(403, "代理地址未授权，请检查 KIOSK_EXTRA_BASES")
     if parts.scheme != "https" and not (local and parts.scheme == "http"):
         raise HTTPException(400, "非本机模型必须使用 HTTPS")
-    key = req.apiKey.strip()
+    # 优先级：本次请求携带的密钥 > 服务端保存的共享密钥 > 部署环境变量 KIOSK_LLM_KEY
+    key = req.apiKey.strip() or stored
     if not key and url == KEY_TARGET:
         key = os.getenv("KIOSK_LLM_KEY", "").strip()
     if not key and not local:

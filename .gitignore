@@ -13,6 +13,9 @@ voice-chat/asr-server/matcha-icefall-zh-baker/
 voice-chat/asr-server/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/
 *.onnx
 
+# Server-side saved LLM keys / runtime data (never commit)
+data/
+
 # Tooling / IDE / runtime state
 .workbuddy/
 .mimosa/

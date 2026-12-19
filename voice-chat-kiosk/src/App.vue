@@ -6,11 +6,13 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import { useConversation } from './composables/useConversation'
 import { useVoiceInput } from './composables/useVoiceInput'
 import { checkSpeechService } from './services/asr'
+import { fetchServerKeys, saveServerKey, type ServerKeyMap } from './services/keys'
 import { loadConfig, saveConfig } from './services/storage'
 import { speechQueue, stopSpeaking } from './services/tts'
 import type { AppConfig } from './types'
 
 const config = ref<AppConfig>(loadConfig())
+const serverKeys = ref<ServerKeyMap>({})
 const settingsOpen = ref(false)
 const statusText = ref('正在检查语音服务…')
 const talking = ref(false)
@@ -236,6 +238,14 @@ const adminDialog = ref<HTMLDialogElement>()
 const password = ref('')
 const adminError = ref('')
 
+async function refreshServerKeys(): Promise<void> {
+  try {
+    serverKeys.value = await fetchServerKeys()
+  } catch {
+    /* 开发模式（Vite）或服务不可用时忽略，密钥仍可仅保存在当前页面内存 */
+  }
+}
+
 async function unlock() {
   const id = turn
   try {
@@ -246,6 +256,8 @@ async function unlock() {
     if (id !== turn || !adminDialog.value?.open) return
     if (!check.ok) throw new Error()
     adminDialog.value.close()
+    await refreshServerKeys()
+    if (id !== turn) return
     settingsOpen.value = true
   } catch {
     adminError.value = '验证失败，请稍后重试'
@@ -270,7 +282,10 @@ async function openSettings() {
         return
       } else if (!policy.ok) throw new Error('无法读取展板配置')
     }
-    if (turn === id) settingsOpen.value = true
+    if (turn === id) {
+      await refreshServerKeys()
+      settingsOpen.value = true
+    }
   } catch (error) {
     statusText.value = '无法打开设置：' + (error as Error).message
   }
@@ -287,13 +302,27 @@ function closeSettings(): void {
   settingsOpen.value = false
 }
 
-function applySettings(next: AppConfig): void {
-  config.value = next
-  saveConfig(next)
+async function applySettings(next: AppConfig): Promise<void> {
+  let applied = next
+  let keyError = ''
+  const apiKey = next.llm.apiKey.trim()
+  if (apiKey) {
+    try {
+      // 保存到服务端，所有接入本服务的展板共享；页面不再保留明文
+      serverKeys.value = await saveServerKey(next.llm.baseUrl, apiKey)
+      applied = { ...next, llm: { ...next.llm, apiKey: '' } }
+    } catch (error) {
+      // 服务端不可用时退化为仅当前页面内存生效
+      keyError = (error as Error).message
+    }
+  }
+  config.value = applied
+  saveConfig(applied)
   settingsOpen.value = false
   stopSpeaking()
   talking.value = false
-  void refreshStatus()
+  await refreshStatus()
+  if (keyError) statusText.value = `已保存设置，但密钥未能存到服务端：${keyError}`
 }
 
 async function refreshStatus(): Promise<void> {
@@ -381,8 +410,10 @@ onBeforeUnmount(() => {
     <SettingsPanel
       :open="settingsOpen"
       :config="config"
+      :server-keys="serverKeys"
       @close="closeSettings"
       @save="applySettings"
+      @server-keys="serverKeys = $event"
     />
   </div>
 </template>

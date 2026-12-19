@@ -3,16 +3,19 @@ import { computed, ref, watch } from 'vue'
 import type { AppConfig } from '../types'
 import { defaultConfig, EDGE_VOICES, LLM_PRESETS, PROMPT_PRESETS } from '../config/providers'
 import { checkSpeechService } from '../services/asr'
+import { deleteServerKey, normalizeEndpoint, type ServerKeyInfo, type ServerKeyMap } from '../services/keys'
 import { speak, stopSpeaking } from '../services/tts'
 
 const props = defineProps<{
   open: boolean
   config: AppConfig
+  serverKeys: ServerKeyMap
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save', config: AppConfig): void
+  (e: 'serverKeys', keys: ServerKeyMap): void
 }>()
 
 type TabId = 'llm' | 'asr' | 'tts' | 'prompt'
@@ -29,6 +32,8 @@ const draft = ref<AppConfig>(defaultConfig())
 const quickPromptsText = ref('')
 const serviceStatus = ref<'idle' | 'testing' | 'ok' | 'fail'>('idle')
 const ttsNote = ref('')
+const keyNote = ref('')
+const deletingKey = ref(false)
 
 // Vue 的响应式对象是 Proxy，structuredClone 无法克隆，改用 JSON 深拷贝
 function cloneConfig(value: AppConfig): AppConfig {
@@ -44,6 +49,7 @@ watch(
     tab.value = 'llm'
     serviceStatus.value = 'idle'
     ttsNote.value = ''
+    keyNote.value = ''
   },
 )
 
@@ -60,6 +66,25 @@ watch(
 
 const llmPreset = computed(() => LLM_PRESETS.find((p) => p.id === draft.value.llm.presetId))
 const promptPreset = computed(() => PROMPT_PRESETS.find((p) => p.id === draft.value.prompt.presetId))
+const serverKey = computed<ServerKeyInfo | undefined>(() => {
+  const url = normalizeEndpoint(draft.value.llm.baseUrl)
+  return url ? props.serverKeys[url] : undefined
+})
+
+async function removeServerKey(): Promise<void> {
+  if (!draft.value.llm.baseUrl.trim() || deletingKey.value) return
+  if (!confirm('删除服务端保存的密钥？删除后所有展板都会停止使用它。')) return
+  deletingKey.value = true
+  keyNote.value = ''
+  try {
+    emit('serverKeys', await deleteServerKey(draft.value.llm.baseUrl))
+    keyNote.value = '已删除服务端密钥'
+  } catch (error) {
+    keyNote.value = '删除失败：' + (error as Error).message
+  } finally {
+    deletingKey.value = false
+  }
+}
 
 function onLlmPresetChange(): void {
   draft.value.llm.apiKey = ''
@@ -95,7 +120,7 @@ function close(): void {
 }
 
 function resetAll(): void {
-  if (!confirm('恢复默认设置？已填写的 API Key 也会被清空。')) return
+  if (!confirm('恢复默认设置？页面内已填写的 API Key 会被清空（服务端已保存的密钥不受影响）。')) return
   draft.value = defaultConfig()
   quickPromptsText.value = draft.value.prompt.quickPrompts.join('\n')
   serviceStatus.value = 'idle'
@@ -160,15 +185,36 @@ function save(): void {
               </label>
 
               <label class="field">
-                <span class="label">API Key</span>
+                <span class="label label-row">
+                  <span>API Key</span>
+                  <span v-if="serverKey" class="server-key">服务端已保存 {{ serverKey.hint }}</span>
+                </span>
                 <input
                   v-model="draft.llm.apiKey"
                   type="password"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="sk-..."
+                  :placeholder="serverKey ? '已保存在服务端，留空即使用共享密钥' : 'sk-...'"
                 />
               </label>
+              <div v-if="serverKey || keyNote" class="key-row">
+                <span v-if="serverKey" class="key-note">
+                  填写新的 Key 并保存可覆盖；留空则继续使用服务端密钥。
+                </span>
+                <button
+                  v-if="serverKey"
+                  class="small-btn"
+                  type="button"
+                  :disabled="deletingKey"
+                  @click="removeServerKey"
+                >
+                  {{ deletingKey ? '删除中…' : '删除服务端密钥' }}
+                </button>
+                <span v-if="keyNote" class="test-result">{{ keyNote }}</span>
+              </div>
+              <p v-if="serverKey && !draft.llm.apiKey.trim() && !draft.llm.useProxy" class="hint warn">
+                服务端共享密钥需要通过本地服务转发，请开启下方“通过本地服务转发”。
+              </p>
 
               <label class="field">
                 <span class="label">模型名称</span>
@@ -189,7 +235,9 @@ function save(): void {
                 <span class="label">断网备用模型（本机 Ollama）</span>
                 <input v-model="draft.llm.fallbackModel" placeholder="留空关闭，例如 qwen2.5:3b" />
               </label>
-              <p class="hint">手填密钥仅在当前页面有效。转发时会经语音服务发送至模型接口。使用服务端密钥时请留空。</p>
+              <p class="hint">
+                保存时填写的密钥会存到本机服务端（data/llm-keys.json），所有接入本服务的展板共用，无需重复填写；
+                各服务地址的密钥分别保存。仅在开启转发时由本机服务代填。</p>
             </template>
 
             <!-- 语音识别 -->
@@ -436,6 +484,33 @@ function save(): void {
   font-size: 0.95rem;
   color: #7a6a55;
   margin-bottom: 0.35rem;
+}
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.server-key {
+  font-size: 0.86rem;
+  color: #1f8a55;
+  font-weight: 600;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: -0.5rem 0 1rem;
+}
+.key-note {
+  font-size: 0.88rem;
+  color: #9a876a;
+  flex: 1;
+  min-width: 12rem;
+}
+.hint.warn {
+  color: #b45309;
 }
 .field input,
 .field select,

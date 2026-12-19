@@ -3,6 +3,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 import aiohttp
@@ -27,9 +28,12 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
         self.ui = "http://127.0.0.1:18740"
         self.speech = "http://127.0.0.1:18730"
         self.base = "http://127.0.0.1:18741/v1"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
         env = dict(os.environ, KIOSK_LLM_BASE=self.base, KIOSK_LLM_KEY="mock-key",
                    KIOSK_ADMIN_PASSWORD="test", ASR_PORT="18730", KIOSK_PORT="18740",
-                   KIOSK_EXTRA_BASES="", KIOSK_DIST=str(ROOT / "voice-chat-kiosk/dist"))
+                   KIOSK_EXTRA_BASES="", KIOSK_DIST=str(ROOT / "voice-chat-kiosk/dist"),
+                   KIOSK_KEY_FILE=str(Path(tmp.name) / "llm-keys.json"))
         for script, url in [("voice-chat-kiosk/serve.py", self.ui + "/"),
                             ("voice-chat/asr-server/server.py", self.speech + "/health")]:
             proc = subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(ROOT / script)], env=env)
@@ -88,6 +92,56 @@ class KioskTest(unittest.IsolatedAsyncioTestCase):
             if os.getenv("KIOSK_BROWSER_TEST") == "1":
                 proc = await asyncio.create_subprocess_exec("node", "browser-test.mjs", cwd=ROOT / "voice-chat-kiosk")
                 self.assertEqual(await proc.wait(), 0)
+
+    async def test_shared_server_key(self):
+        endpoint = self.base + "/chat/completions"
+        payload = {"baseUrl": self.base, "model": "test", "messages": []}
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(headers={"Origin": self.ui}, cookie_jar=jar) as client:
+            # 未解锁：不能写入，读取也只得到“是否已配置”
+            async with client.post(self.ui + "/api/llm-keys", json={"baseUrl": self.base, "apiKey": "saved-key"}) as res:
+                self.assertEqual(res.status, 403)
+            async with client.get(self.ui + "/api/llm-keys") as res:
+                body = await res.json()
+                self.assertFalse(body["admin"])
+            # 跨站 Origin 的写入被拒绝
+            async with client.post(self.ui + "/api/llm-keys", headers={"Origin": "https://evil.invalid"},
+                                   json={"baseUrl": self.base, "apiKey": "saved-key"}) as res:
+                self.assertEqual(res.status, 403)
+            # 校验口令后拿到 HttpOnly 会话 Cookie
+            async with client.post(self.ui + "/admin/check", json={"password": "test"}) as res:
+                self.assertEqual(res.status, 204)
+                self.assertIn("kiosk_admin=", res.headers.get("Set-Cookie", ""))
+                self.assertIn("HttpOnly", res.headers.get("Set-Cookie", ""))
+            async with client.post(self.ui + "/api/llm-keys", json={"baseUrl": self.base, "apiKey": "saved-key"}) as res:
+                self.assertEqual(res.status, 200)
+                raw = await res.text()
+                body = await res.json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["key"]["hint"], "••••-key")
+                self.assertNotIn("saved-key", raw)
+            async with client.get(self.ui + "/api/llm-keys") as res:
+                body = await res.json()
+                self.assertTrue(body["admin"])
+                self.assertEqual(body["keys"][endpoint]["hint"], "••••-key")
+                self.assertNotIn("saved-key", await res.text())
+            # 新客户端不带 API Key 也直接使用服务端共享密钥（优先于环境变量 mock-key）
+            async with aiohttp.ClientSession(headers={"Origin": self.ui}) as other:
+                async with other.get(self.ui + "/api/llm-keys") as res:
+                    body = await res.json()
+                    self.assertFalse(body["admin"])
+                    self.assertNotIn("hint", body["keys"][endpoint])
+                async with other.post(self.speech + "/llm/chat", json=payload) as res:
+                    self.assertEqual(res.status, 200)
+                    self.assertIn("你好", await res.text())
+                    self.assertEqual(self.auth, "Bearer saved-key")
+            # 删除后回退到部署环境变量里的密钥
+            async with client.post(self.ui + "/api/llm-keys/delete", json={"baseUrl": self.base}) as res:
+                self.assertEqual(res.status, 200)
+                self.assertTrue((await res.json())["removed"])
+            async with client.post(self.speech + "/llm/chat", json=payload) as res:
+                self.assertEqual(res.status, 200)
+                self.assertEqual(self.auth, "Bearer mock-key")
 
 
 if __name__ == "__main__":

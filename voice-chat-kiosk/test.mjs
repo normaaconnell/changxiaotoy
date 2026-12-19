@@ -11,6 +11,7 @@ const { saveConfig, loadConfig } = await load('services/storage')
 const { useVoiceInput } = await load('composables/useVoiceInput')
 const { speechQueue, stopSpeaking } = await load('services/tts')
 const { renderMarkdown } = await load('services/markdown')
+const { normalizeEndpoint } = await load('services/keys')
 const { useConversation } = await load('composables/useConversation')
 const store = new Map()
 globalThis.localStorage = { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v), removeItem: k => store.delete(k) }
@@ -179,6 +180,13 @@ test('renderMarkdown protects inline code asterisks and renders ordered lists', 
   assert.ok(html.includes('<strong>加粗</strong>'))
   assert.ok(html.includes('<ol><li>第一项</li><li>第二项</li></ol>'))
   assert.ok(html.includes('<ul><li>无序项</li></ul>'))
+})
+
+test('server key endpoints normalize the same way as the backend', () => {
+  assert.equal(normalizeEndpoint('https://api.z.ai/api/coding/paas/v4/'), 'https://api.z.ai/api/coding/paas/v4/chat/completions')
+  assert.equal(normalizeEndpoint('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/chat/completions')
+  assert.equal(normalizeEndpoint(' https://example.test/v1/chat/completions '), 'https://example.test/v1/chat/completions')
+  assert.equal(normalizeEndpoint(''), '')
 })
 
 test('quickPrompts persists and falls back cleanly for older saved configs', () => {
